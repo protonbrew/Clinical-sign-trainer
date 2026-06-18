@@ -1,0 +1,997 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Clinical Sign Trainer</title>
+<style>
+  /* ============================================================
+     EXAMINATION STATION — design tokens
+     ============================================================ */
+  :root{
+    --ink:        #0d1417;   /* deep clinical slate (page)      */
+    --surface:    #141d22;   /* panels                          */
+    --surface-2:  #1b262c;   /* raised elements                 */
+    --line:       #2a363d;   /* hairline borders                */
+    --line-soft:  #212d33;
+    --text:       #e6ecee;   /* primary text                    */
+    --muted:      #8ea0a8;   /* secondary text                  */
+    --faint:      #5e7079;   /* tertiary / readouts             */
+    --teal:       #54b6ab;   /* primary accent (interpret state)*/
+    --teal-dim:   #2f6b65;
+    --amber:      #e0a458;   /* answer / reveal state           */
+    --amber-dim:  #6b5430;
+    --danger:     #d77c6b;
+    --radius:     14px;
+    --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; }
+  body{
+    background:
+      radial-gradient(1200px 600px at 50% -10%, #16242a 0%, var(--ink) 60%);
+    color:var(--text);
+    font-family:var(--sans);
+    line-height:1.5;
+    min-height:100vh;
+    -webkit-font-smoothing:antialiased;
+  }
+
+  .wrap{ max-width:960px; margin:0 auto; padding:28px 20px 64px; }
+
+  /* ---------- header ---------- */
+  header{ display:flex; align-items:baseline; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:22px; }
+  .brand{ display:flex; align-items:baseline; gap:12px; }
+  .brand h1{
+    font-size:22px; font-weight:650; letter-spacing:-.01em; margin:0;
+  }
+  .brand .tick{ color:var(--teal); font-size:22px; line-height:1; transform:translateY(1px); }
+  .brand p{ margin:0; color:var(--muted); font-size:13.5px; }
+
+  /* monospace readout used for case counter / status / timecodes */
+  .readout{ font-family:var(--mono); font-size:12px; letter-spacing:.04em; color:var(--faint); text-transform:uppercase; }
+
+  .counter{ font-family:var(--mono); font-size:13px; color:var(--muted); white-space:nowrap; }
+  .counter b{ color:var(--text); font-weight:600; }
+  .counter .got{ color:var(--teal); }
+  .counter .missed{ color:var(--amber); }
+
+  /* ---------- settings ---------- */
+  details.settings{
+    background:var(--surface); border:1px solid var(--line); border-radius:var(--radius);
+    margin-bottom:20px; overflow:hidden;
+  }
+  details.settings > summary{
+    cursor:pointer; list-style:none; padding:14px 18px;
+    display:flex; align-items:center; gap:10px; font-size:14px; font-weight:550; color:var(--text);
+    user-select:none;
+  }
+  details.settings > summary::-webkit-details-marker{ display:none; }
+  details.settings > summary .chev{ color:var(--faint); transition:transform .2s ease; font-family:var(--mono); }
+  details.settings[open] > summary .chev{ transform:rotate(90deg); }
+  .settings-body{ padding:4px 18px 20px; border-top:1px solid var(--line-soft); }
+
+  .field{ margin-top:16px; }
+  .field label{ display:block; font-size:12.5px; color:var(--muted); margin-bottom:6px; }
+  .field label .hint{ color:var(--faint); }
+  input[type=text], input[type=password], textarea, select{
+    width:100%; background:var(--ink); color:var(--text);
+    border:1px solid var(--line); border-radius:9px; padding:10px 12px;
+    font-family:var(--sans); font-size:14px; resize:vertical;
+  }
+  textarea{ min-height:140px; font-family:var(--mono); font-size:13px; line-height:1.7; }
+  input:focus, textarea:focus, select:focus{ outline:2px solid var(--teal-dim); outline-offset:1px; border-color:var(--teal-dim); }
+  .row{ display:flex; gap:14px; flex-wrap:wrap; }
+  .row .field{ flex:1 1 160px; }
+  .checks{ display:flex; gap:20px; flex-wrap:wrap; margin-top:16px; }
+  .check{ display:flex; align-items:center; gap:8px; font-size:13.5px; color:var(--muted); }
+  .check input{ width:16px; height:16px; accent-color:var(--teal); }
+
+  .keyhelp{ font-size:12.5px; color:var(--faint); margin-top:8px; }
+  .keyhelp a{ color:var(--teal); }
+
+  /* ---------- the stage ---------- */
+  .stage{ background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); padding:18px; }
+  .stagebar{ display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; min-height:18px; }
+  #status{ color:var(--muted); }
+  #status.live::before{ content:"●  "; color:var(--teal); }
+  #status.answer::before{ content:"●  "; color:var(--amber); }
+
+  .viewport{
+    position:relative; width:100%; aspect-ratio:16/9; background:#000;
+    border-radius:10px; overflow:hidden; border:1px solid var(--line);
+  }
+  .viewport iframe{ position:absolute; inset:0; width:100%; height:100%; border:0; }
+
+  /* blocks all mouse interaction with the iframe (no hover-title, no click-through) */
+  .click-shield{ position:absolute; inset:0; z-index:2; cursor:default; }
+
+  /* redaction bar over the player's own title — THE SIGNATURE */
+  .redaction{
+    position:absolute; top:0; left:0; right:0; height:64px; z-index:3;
+    background:
+      repeating-linear-gradient(135deg, #11181c 0 9px, #0c1316 9px 18px);
+    border-bottom:1px solid var(--line);
+    display:flex; align-items:center; gap:10px; padding:0 16px;
+    color:var(--faint); font-family:var(--mono); font-size:11.5px; letter-spacing:.12em; text-transform:uppercase;
+    transition:opacity .35s ease, transform .35s ease;
+  }
+  .redaction .dot{ width:8px; height:8px; border-radius:50%; background:var(--teal); box-shadow:0 0 0 4px rgba(84,182,171,.15); }
+  .viewport.revealed .redaction{ opacity:0; transform:translateY(-100%); pointer-events:none; }
+
+  /* letterbox cover — opaque top/bottom bands + dimmed centre strip (anti-cheat) */
+  .letterbox{ position:absolute; inset:0; z-index:3; display:none; pointer-events:none; }
+  .viewport.covered .letterbox{ display:block; }
+  .letterbox .band{ position:absolute; left:0; right:0; height:37.5%; background:#05080a; }
+  .letterbox .band.top{ top:0; }
+  .letterbox .band.bottom{ bottom:0; }
+  .letterbox .veil{ position:absolute; left:0; right:0; top:37.5%; height:25%; background:rgba(4,7,9,.55); }
+
+  /* covers shown over the player for placeholder / ended states */
+  .cover{
+    position:absolute; inset:0; z-index:4; background:rgba(8,12,14,.92);
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px;
+    text-align:center; padding:24px;
+  }
+  .cover.hidden{ display:none; }
+  .cover p{ margin:0; color:var(--muted); max-width:420px; }
+  .cover .big{ color:var(--text); font-size:16px; font-weight:600; }
+
+  /* ---------- custom transport controls ---------- */
+  .transport{ display:flex; align-items:center; gap:10px; margin-top:14px; flex-wrap:wrap; }
+  .tbtn{
+    background:var(--surface-2); border:1px solid var(--line); color:var(--text);
+    width:40px; height:40px; border-radius:9px; cursor:pointer; font-size:15px;
+    display:inline-flex; align-items:center; justify-content:center;
+    font-family:var(--mono); transition:border-color .15s, background .15s;
+  }
+  .tbtn:hover{ border-color:var(--teal-dim); background:#202d33; }
+  .tbtn:disabled{ opacity:.4; cursor:default; }
+  .tbtn.wide{ width:auto; padding:0 12px; font-size:12.5px; letter-spacing:.03em; }
+  .seek{ flex:1 1 160px; min-width:140px; accent-color:var(--teal); height:4px; }
+  .time{ font-family:var(--mono); font-size:12px; color:var(--faint); white-space:nowrap; }
+  .speeds{ display:flex; gap:6px; }
+  .speeds .tbtn{ width:auto; padding:0 9px; font-size:12px; }
+  .speeds .tbtn.active{ border-color:var(--teal); color:var(--teal); }
+  .tbtn.muted{ color:var(--amber); border-color:var(--amber-dim); }
+  #coverBtn.active{ color:var(--teal); border-color:var(--teal); }
+
+  /* ---------- action row ---------- */
+  .actions{ display:flex; gap:12px; margin-top:18px; flex-wrap:wrap; }
+  .btn{
+    border:1px solid var(--line); background:var(--surface-2); color:var(--text);
+    padding:12px 20px; border-radius:10px; font-size:14.5px; font-weight:560; cursor:pointer;
+    font-family:var(--sans); transition:transform .08s, border-color .15s, background .15s;
+  }
+  .btn:hover{ border-color:var(--teal-dim); }
+  .btn:active{ transform:translateY(1px); }
+  .btn:disabled{ opacity:.4; cursor:default; }
+  .btn.primary{ background:var(--teal); border-color:var(--teal); color:#06100f; }
+  .btn.primary:hover{ background:#62c3b8; }
+  .btn.answer{ background:var(--amber); border-color:var(--amber); color:#1a1206; }
+  .btn.answer:hover{ background:#e9b26d; }
+  .btn.ghost{ background:transparent; }
+  .btn.danger{ color:var(--danger); }
+  .btn.danger:hover{ border-color:var(--danger); }
+
+  /* ---------- reveal panel ---------- */
+  .reveal{
+    margin-top:18px; border:1px solid var(--amber-dim); border-radius:12px;
+    background:linear-gradient(180deg, rgba(224,164,88,.07), rgba(224,164,88,.02));
+    padding:18px; display:none;
+  }
+  .reveal.show{ display:block; }
+  .reveal .ey{ font-family:var(--mono); font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:var(--amber); }
+  .reveal .query{ font-size:20px; font-weight:650; margin:6px 0 2px; letter-spacing:-.01em; }
+  .reveal .vtitle{ color:var(--muted); font-size:13.5px; }
+  .reveal .vtitle b{ color:var(--text); font-weight:500; }
+  .reveal .links{ margin-top:12px; display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+  .reveal .links a{ color:var(--teal); font-size:13.5px; text-decoration:none; border-bottom:1px solid var(--teal-dim); }
+  .grade{ margin-top:16px; display:flex; gap:12px; flex-wrap:wrap; }
+
+  /* ---------- errors / footer ---------- */
+  .banner{
+    margin-top:16px; padding:12px 14px; border-radius:10px; font-size:13.5px;
+    border:1px solid var(--danger); background:rgba(215,124,107,.08); color:#f0c3b8; display:none;
+  }
+  .banner.show{ display:block; }
+  .banner b{ color:#fff; }
+  .banner.info{ border-color:var(--teal-dim); background:rgba(84,182,171,.08); color:#bfe0db; }
+  .banner.info b{ color:#eaf6f4; }
+
+  details.bl{ margin-top:14px; border:1px solid var(--line); border-radius:12px; background:var(--surface); overflow:hidden; }
+  details.bl > summary{ cursor:pointer; list-style:none; padding:12px 16px; font-size:13px; color:var(--muted); display:flex; align-items:center; gap:8px; user-select:none; }
+  details.bl > summary::-webkit-details-marker{ display:none; }
+  details.bl > summary .chev{ color:var(--faint); font-family:var(--mono); transition:transform .2s ease; }
+  details.bl[open] > summary .chev{ transform:rotate(90deg); }
+  .bl-body{ padding:0 16px 16px; border-top:1px solid var(--line-soft); }
+  .bl-body textarea{ min-height:96px; margin-top:12px; }
+  .bl-body .btn{ margin-top:10px; padding:8px 14px; font-size:13px; }
+  #codeBl{ margin-left:8px; }
+  .c-got{ color:var(--teal); }
+  .c-missed{ color:var(--amber); }
+  footer{ margin-top:26px; color:var(--faint); font-size:12px; line-height:1.7; }
+  footer code{ font-family:var(--mono); color:var(--muted); background:var(--surface); padding:1px 6px; border-radius:5px; }
+
+  @media (prefers-reduced-motion: reduce){
+    *{ transition:none !important; }
+  }
+  @media (max-width:560px){
+    .reveal .query{ font-size:18px; }
+    .brand p{ display:none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="brand">
+      <span class="tick">▣</span>
+      <div>
+        <h1>Clinical Sign Trainer</h1>
+        <p>Blind bedside interpretation — RACP short case drills</p>
+      </div>
+    </div>
+    <div class="counter" id="counter">
+      <span class="readout">case</span> <b id="cSeen">0</b> &nbsp;·&nbsp;
+      <span class="got">✓ <span id="cGot">0</span></span> &nbsp;
+      <span class="missed">✗ <span id="cMissed">0</span></span>
+    </div>
+  </header>
+
+  <!-- ============ SETTINGS ============ -->
+  <details class="settings" id="settings" open>
+    <summary><span class="chev">▸</span> Setup</summary>
+    <div class="settings-body">
+
+      <div class="field">
+        <label for="apiKey">YouTube Data API key <span class="hint">— kept only in this browser tab</span></label>
+        <input type="password" id="apiKey" placeholder="Paste your API key" autocomplete="off" spellcheck="false">
+        <div class="keyhelp">
+          One-time, free: create a project at <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">console.cloud.google.com</a>,
+          enable <b>YouTube Data API v3</b>, then make an API key. For a local file, set the key's
+          Application restriction to <b>None</b> and API restriction to <b>YouTube Data API v3</b>.
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="queries">Your sign list <span class="hint">— one search query per line. Each line is also the answer.</span></label>
+        <textarea id="queries" spellcheck="false"></textarea>
+      </div>
+
+      <div class="row">
+        <div class="field">
+          <label for="poolSize">Results pulled per search</label>
+          <select id="poolSize">
+            <option value="5">5</option>
+            <option value="10" selected>10</option>
+            <option value="15">15</option>
+            <option value="25">25</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="startSpeed">Default playback speed</label>
+          <select id="startSpeed">
+            <option value="0.5">0.5×</option>
+            <option value="1" selected>1×</option>
+            <option value="1.5">1.5×</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="maxMin">Max clip length <span class="hint">(minutes)</span></label>
+          <input type="number" id="maxMin" value="4" min="1" max="180" step="1">
+        </div>
+      </div>
+
+      <div class="checks">
+        <label class="check"><input type="checkbox" id="optAutoplay" checked> Autoplay each case</label>
+        <label class="check"><input type="checkbox" id="optMute"> Start muted</label>
+        <label class="check"><input type="checkbox" id="optShield" checked> Lock player (no click-through)</label>
+        <label class="check"><input type="checkbox" id="optCover"> Start with video partially covered</label>
+        <label class="check"><input type="checkbox" id="optShort"> Short clips only (within the length above)</label>
+        <label class="check"><input type="checkbox" id="optPlaylist"> Play my pasted links instead of searching</label>
+      </div>
+
+      <div class="field">
+        <label for="blacklistIn">Blacklisted links <span class="hint">— paste your saved list (one per line); these get skipped.</span></label>
+        <textarea id="blacklistIn" spellcheck="false" placeholder="https://www.youtube.com/watch?v=..."></textarea>
+      </div>
+
+      <div class="field">
+        <label for="playlistIn">Playlist links <span class="hint">— used only when the toggle above is on; played once each in random order. Duplicates removed automatically.</span></label>
+        <textarea id="playlistIn" spellcheck="false" placeholder="Paste links to review, one per line…"></textarea>
+      </div>
+
+      <div class="actions" style="margin-top:20px">
+        <button class="btn primary" id="startBtn">Start session</button>
+      </div>
+    </div>
+  </details>
+
+  <!-- ============ STAGE ============ -->
+  <div class="stage" id="stage" style="display:none">
+    <div class="stagebar">
+      <span id="status" class="readout">ready</span>
+      <span class="readout" id="bagInfo"></span>
+    </div>
+
+    <div class="viewport" id="viewport">
+      <div id="player"></div>
+      <div class="redaction" id="redaction"><span class="dot"></span> sign hidden — interpret before revealing</div>
+      <div class="click-shield" id="shield"></div>
+      <div class="letterbox" id="letterbox" aria-hidden="true">
+        <div class="band top"></div>
+        <div class="veil"></div>
+        <div class="band bottom"></div>
+      </div>
+
+      <div class="cover" id="coverIdle">
+        <div class="big">Ready when you are</div>
+        <p>Press <b>New case</b> to pull a random sign. You'll see the video with the title hidden — call it, then reveal.</p>
+      </div>
+      <div class="cover hidden" id="coverLoading">
+        <p class="readout" id="loadingText">searching youtube…</p>
+      </div>
+      <div class="cover hidden" id="coverEnded">
+        <div class="big">Clip ended</div>
+        <button class="btn ghost" id="replayBtn">↺ Replay</button>
+      </div>
+      <div class="cover hidden" id="coverDone">
+        <div class="big">Playlist complete</div>
+        <p id="coverDoneText"></p>
+        <button class="btn ghost" id="restartPl">↺ Restart playlist</button>
+      </div>
+    </div>
+
+    <!-- transport -->
+    <div class="transport">
+      <button class="tbtn" id="playPause" title="Play / pause" disabled>▶</button>
+      <button class="tbtn" id="muteBtn" title="Mute" disabled>🔊</button>
+      <button class="tbtn" id="back5" title="Back 5s" disabled>«5</button>
+      <input type="range" class="seek" id="seek" value="0" min="0" max="1000" step="1" disabled>
+      <button class="tbtn" id="fwd5" title="Forward 5s" disabled>5»</button>
+      <span class="time" id="time">0:00 / 0:00</span>
+      <div class="speeds">
+        <button class="tbtn" data-rate="0.5">0.5×</button>
+        <button class="tbtn active" data-rate="1">1×</button>
+        <button class="tbtn" data-rate="1.5">1.5×</button>
+      </div>
+      <button class="tbtn wide" id="coverBtn" title="Cover most of the video" disabled>▤ Cover</button>
+    </div>
+
+    <!-- actions -->
+    <div class="actions">
+      <button class="btn primary" id="newCase">New case</button>
+      <button class="btn answer" id="revealBtn" disabled>Reveal answer</button>
+      <button class="btn ghost" id="skipBtn" disabled>Skip</button>
+      <button class="btn ghost danger" id="blacklistBtn" title="Drop this video and never show it again" disabled>⊘ Blacklist &amp; skip</button>
+    </div>
+
+    <!-- reveal -->
+    <div class="reveal" id="reveal">
+      <div class="ey" id="revealEy">the sign was</div>
+      <div class="query" id="revealQuery">—</div>
+      <div class="vtitle" id="vtitleRow">Video: <b id="revealTitle">—</b></div>
+      <div class="links">
+        <a id="revealLink" href="#" target="_blank" rel="noopener">Open on YouTube ↗</a>
+      </div>
+      <div class="grade">
+        <button class="btn" id="gotBtn">✓ Got it → next</button>
+        <button class="btn" id="missedBtn">✗ Missed it → next</button>
+      </div>
+    </div>
+
+    <div class="banner" id="banner"></div>
+
+    <details class="bl">
+      <summary><span class="chev">▸</span> Blacklist (<span id="blCount">0</span>) — copy this to save for next session</summary>
+      <div class="bl-body">
+        <textarea id="blacklistOut" readonly spellcheck="false" placeholder="Blacklisted videos will appear here."></textarea>
+        <button class="btn ghost" id="copyBl">Copy list</button>
+        <button class="btn ghost" id="codeBl" title="Copy as a DEFAULT_BLACKLIST block ready to paste into the file">Copy for code</button>
+      </div>
+    </details>
+
+    <details class="bl">
+      <summary><span class="chev">▸</span> Got it (<span id="gotCount" class="c-got">0</span>) — videos you called correctly</summary>
+      <div class="bl-body">
+        <textarea id="gotOut" readonly spellcheck="false" placeholder="Videos you marked “Got it” will appear here."></textarea>
+        <button class="btn ghost" id="copyGot">Copy list</button>
+      </div>
+    </details>
+
+    <details class="bl">
+      <summary><span class="chev">▸</span> Missed it (<span id="missedCount" class="c-missed">0</span>) — revisit these to study</summary>
+      <div class="bl-body">
+        <textarea id="missedOut" readonly spellcheck="false" placeholder="Videos you marked “Missed it” will appear here."></textarea>
+        <button class="btn ghost" id="copyMissed">Copy list</button>
+      </div>
+    </details>
+  </div>
+
+  <footer>
+    Runs entirely in your browser; your key and list never leave this page. Each <b>New case</b> uses one search (100 quota units), plus 1 unit per new clip when the length filter is on; the free tier is 10,000/day ≈ 100 searches.
+    Repeated draws of the same line reuse cached results and cost nothing.<br>
+    <b>Open this page through a local server</b> (e.g. <code>python -m http.server 8000 --bind 127.0.0.1</code> → <code>http://localhost:8000/</code>), not by double-clicking the file — YouTube's player needs a real web origin.<br>
+    Tip: to make your key and list permanent, edit the <code>API_KEY</code> and <code>DEFAULT_QUERIES</code> values near the top of this file's script.
+  </footer>
+</div>
+
+<script>
+/* =================================================================
+   EDIT THESE TO MAKE YOUR SETUP PERMANENT (optional)
+   ================================================================= */
+const API_KEY = "";                 // paste your key here to skip typing it each time
+
+const DEFAULT_QUERIES = [
+  "cerebellar ataxic gait examination",
+  "parkinsonian gait clinical demonstration",
+  "spastic hemiplegic gait neurology",
+  "high steppage gait foot drop",
+  "waddling gait proximal myopathy",
+  "rheumatoid arthritis hands examination",
+  "psoriatic arthritis hand signs",
+  "aortic stenosis murmur auscultation",
+  "mitral regurgitation murmur heart sounds",
+  "aortic regurgitation murmur examination",
+  "mixed dysarthria speech examination",
+  "expressive dysphasia bedside assessment",
+  "cerebellar dysarthria scanning speech",
+  "thyroid eye disease examination signs",
+  "acromegaly clinical examination findings"
+];
+
+/* Default blacklist — these get pre-filled into the "Blacklisted links" box on load.
+   Each entry is a quoted string ending in a comma. Any YouTube link form works
+   (watch?v=…, youtu.be/…, /shorts/…, /embed/…) or a bare 11-character video ID.
+   Uncomment the example or add your own, one per line: */
+const DEFAULT_BLACKLIST = [
+  // "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+  // "https://youtu.be/dQw4w9WgXcQ",
+];
+/* ================================================================= */
+
+const $ = id => document.getElementById(id);
+
+const state = {
+  queries: [],
+  bag: [],
+  cache: new Map(),       // query -> [videoId,...]
+  currentQuery: null,
+  candidates: [],         // shuffled, untried videoIds for currentQuery
+  currentVideoId: null,
+  revealed: false,
+  busy: false,
+  player: null,
+  ready: false,
+  tally: { seen:0, got:0, missed:0 },
+  timer: null,
+  scrubbing: false,
+  covered: false,
+  blacklist: new Set(),   // video IDs to skip
+  durations: new Map(),   // videoId -> seconds (cached)
+  gotIds: new Set(),      // video IDs marked "Got it"
+  missedIds: new Set(),   // video IDs marked "Missed it"
+  playlistMode: false,
+  plAllIds: [],           // unique playlist video IDs
+  plBag: [],              // shuffled draw order (without replacement)
+  plTotalUnique: 0,
+  plShown: 0,
+  plDupes: 0,
+};
+
+/* ---------- small helpers ---------- */
+const shuffle = a => { for(let i=a.length-1;i>0;i--){ const j=Math.random()*(i+1)|0; [a[i],a[j]]=[a[j],a[i]]; } return a; };
+const fmt = s => { s=Math.max(0,Math.floor(s||0)); return Math.floor(s/60)+":"+String(s%60).padStart(2,"0"); };
+function showBanner(html, info){ const b=$("banner"); b.innerHTML=html; b.classList.toggle("info", !!info); b.classList.add("show"); }
+function clearBanner(){ $("banner").classList.remove("show"); $("banner").classList.remove("info"); }
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const watchURL = id => "https://www.youtube.com/watch?v=" + id;
+function parseVideoId(s){
+  if(!s) return null; s = s.trim();
+  let m;
+  if((m=/[?&]v=([A-Za-z0-9_-]{11})/.exec(s))) return m[1];
+  if((m=/youtu\.be\/([A-Za-z0-9_-]{11})/.exec(s))) return m[1];
+  if((m=/\/(?:embed|shorts)\/([A-Za-z0-9_-]{11})/.exec(s))) return m[1];
+  if(/^[A-Za-z0-9_-]{11}$/.test(s)) return s;
+  if((m=/([A-Za-z0-9_-]{11})/.exec(s))) return m[1];
+  return null;
+}
+function parseISODur(s){
+  if(!s) return null;
+  const m = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(s);
+  if(!m) return null;
+  return (+(m[1]||0))*3600 + (+(m[2]||0))*60 + (+(m[3]||0));
+}
+function renderBlacklist(){
+  const links = [...state.blacklist].map(watchURL);
+  $("blacklistOut").value = links.join("\n");
+  $("blCount").textContent = links.length;
+}
+function renderLogs(){
+  const g = [...state.gotIds].map(watchURL);
+  const m = [...state.missedIds].map(watchURL);
+  $("gotOut").value = g.join("\n");
+  $("missedOut").value = m.join("\n");
+  $("gotCount").textContent = g.length;
+  $("missedCount").textContent = m.length;
+}
+
+/* ---------- init form values ---------- */
+$("apiKey").value = API_KEY;
+$("queries").value = DEFAULT_QUERIES.join("\n");
+$("blacklistIn").value = DEFAULT_BLACKLIST.join("\n");
+
+/* =================================================================
+   YouTube IFrame API
+   ================================================================= */
+let apiReady = false, pendingStart = false;
+window.onYouTubeIframeAPIReady = function(){
+  apiReady = true;
+  state.player = new YT.Player("player", {
+    width:"100%", height:"100%",
+    playerVars:{ controls:0, rel:0, modestbranding:1, playsinline:1, disablekb:1, fs:0, iv_load_policy:3, origin: window.location.origin },
+    events:{
+      onReady: () => { state.ready = true; if(pendingStart){ pendingStart=false; beginSession(); } },
+      onStateChange: onState,
+      onError: onPlayerError
+    }
+  });
+};
+(function loadAPI(){
+  const t=document.createElement("script");
+  t.src="https://www.youtube.com/iframe_api";
+  document.head.appendChild(t);
+})();
+
+/* =================================================================
+   Session control
+   ================================================================= */
+$("startBtn").addEventListener("click", () => {
+  const key = $("apiKey").value.trim();
+  clearBanner();
+  if(!key){ showBanner("<b>No API key.</b> Paste your YouTube Data API key above."); return; }
+
+  state.playlistMode = $("optPlaylist").checked;
+  if(state.playlistMode){
+    const parsed = $("playlistIn").value.split(/\s+/).map(parseVideoId).filter(Boolean);
+    const unique = [...new Set(parsed)];
+    if(!unique.length){ showBanner("<b>No valid links.</b> Paste some YouTube links in the Playlist box, or turn off playlist mode."); return; }
+    state.plAllIds = unique;
+    state.plTotalUnique = unique.length;
+    state.plDupes = parsed.length - unique.length;
+    state.plBag = shuffle(unique.slice());
+    state.plShown = 0;
+  } else {
+    state.queries = $("queries").value.split("\n").map(s=>s.trim()).filter(Boolean);
+    if(!state.queries.length){ showBanner("<b>Empty list.</b> Add at least one search query, or turn on playlist mode."); return; }
+  }
+
+  $("stage").style.display = "block";
+  $("settings").open = false;
+  state.bag = [];
+  state.cache.clear();
+  state.durations.clear();
+  state.blacklist = new Set($("blacklistIn").value.split(/\s+/).map(parseVideoId).filter(Boolean));
+  renderBlacklist();
+  state.gotIds = new Set();
+  state.missedIds = new Set();
+  renderLogs();
+  state.tally = { seen:0, got:0, missed:0 };
+  updateTally();
+
+  if(apiReady && state.ready){ beginSession(); }
+  else { pendingStart = true; }   // player still warming up
+});
+
+function beginSession(){
+  // apply default speed to transport UI
+  const r = $("startSpeed").value;
+  document.querySelectorAll(".speeds .tbtn").forEach(b=>b.classList.toggle("active", b.dataset.rate===r));
+  nextCase();
+}
+
+function drawQuery(){
+  if(state.bag.length===0){ state.bag = shuffle(state.queries.map((_,i)=>i)); }
+  const idx = state.bag.pop();
+  return state.queries[idx];
+}
+
+/* =================================================================
+   Pulling a case
+   ================================================================= */
+async function nextCase(){
+  if(state.busy) return;
+  state.busy = true;
+  clearBanner();
+  resetRevealUI();
+  setStatus("live", "live case — interpret");
+  showCover("coverLoading");
+  enableTransport(false);
+  $("revealBtn").disabled = true; $("skipBtn").disabled = true; $("newCase").disabled = true; $("blacklistBtn").disabled = true;
+  $("loadingText").textContent = state.playlistMode ? "loading clip…" : "searching youtube…";
+
+  if(state.playlistMode){ await nextPlaylistCase(); return; }
+
+  let attempts = 0;
+  while(attempts < state.queries.length + 1){
+    attempts++;
+    const q = drawQuery();
+    let ids;
+    try{
+      ids = await getVideos(q);
+    }catch(err){
+      hideCovers(); state.busy=false; $("newCase").disabled=false;
+      reportSearchError(err);
+      return;
+    }
+    if(ids && ids.length){
+      let cand = ids.filter(id => !state.blacklist.has(id));
+      if($("optShort").checked && cand.length){
+        const maxSec = Math.max(1, (parseFloat($("maxMin").value)||4) * 60);
+        let durs = null;
+        try{ durs = await getDurations(cand); }catch(_){ durs = null; }   // degrade rather than block
+        if(durs) cand = cand.filter(id => { const d = durs.get(id); return typeof d === "number" && d <= maxSec; });
+      }
+      if(cand.length){
+        state.currentQuery = q;
+        state.candidates = shuffle(cand);          // random result position
+        $("bagInfo").textContent = "queue " + state.bag.length + "/" + state.queries.length;
+        tryLoadNextCandidate();
+        return;
+      }
+    }
+    // nothing usable for this query -> try a different line
+  }
+  hideCovers(); state.busy=false; $("newCase").disabled=false;
+  showBanner("<b>No playable videos found</b> for any line right now. Check your queries or try again.");
+}
+
+function tryLoadNextCandidate(){
+  const id = state.candidates.pop();
+  if(!id){
+    // exhausted this query's pool; treat as a fresh draw
+    state.busy = false;
+    nextCase();
+    return;
+  }
+  loadVideo(id);
+}
+
+function loadVideo(id){
+  state.currentVideoId = id;
+  const wantPlay = $("optAutoplay").checked;
+  const rate = parseFloat($("startSpeed").value);
+  setMute($("optMute").checked);
+  setCover($("optCover").checked);
+  // load (and maybe play) — user gesture from the click allows audio autoplay
+  if(wantPlay) state.player.loadVideoById(id); else state.player.cueVideoById(id);
+  // playback rate is applied once playable (onState PLAYING/CUED)
+  state.player._wantRate = rate;
+}
+
+/* ---------- playlist mode: draw from the pasted links, once each, random order ---------- */
+async function nextPlaylistCase(){
+  const maxSec = $("optShort").checked ? Math.max(1, (parseFloat($("maxMin").value)||4) * 60) : null;
+  while(state.plBag.length){
+    const id = state.plBag.pop();
+    if(state.blacklist.has(id)) continue;                  // skip blacklisted
+    if(maxSec != null){
+      let durs = null;
+      try{ durs = await getDurations([id]); }catch(_){ durs = null; }  // degrade rather than block
+      if(durs){
+        const d = durs.get(id);
+        if(typeof d !== "number" || d > maxSec) continue;  // too long, or unknown (dead/private) -> skip
+      }
+    }
+    state.currentQuery = null;        // no query text in playlist mode
+    state.candidates = [];
+    plBagInfo();
+    loadVideo(id);
+    return;
+  }
+  playlistDone();
+}
+
+function plBagInfo(){
+  $("bagInfo").textContent = "playlist · " + state.plShown + "/" + state.plTotalUnique
+    + (state.plDupes ? " · " + state.plDupes + " dup removed" : "");
+}
+
+function playlistDone(){
+  state.busy = false;
+  hideCovers();
+  enableTransport(false);
+  $("revealBtn").disabled = true; $("skipBtn").disabled = true; $("blacklistBtn").disabled = true; $("newCase").disabled = true;
+  setStatus("", "playlist complete");
+  const skipped = state.plTotalUnique - state.plShown;
+  $("coverDoneText").textContent =
+    "You reviewed " + state.plShown + " of " + state.plTotalUnique + " link" + (state.plTotalUnique===1?"":"s") + "."
+    + (skipped>0 ? " " + skipped + " skipped (over the length limit, blacklisted, or unavailable)." : "")
+    + (state.plDupes>0 ? " " + state.plDupes + " duplicate" + (state.plDupes===1?"":"s") + " removed." : "");
+  showCover("coverDone");
+}
+
+/* search.list — cached per query so repeats are free */
+async function getVideos(query){
+  if(state.cache.has(query)) return state.cache.get(query);
+  const key = $("apiKey").value.trim();
+  const n = $("poolSize").value;
+  const url = "https://www.googleapis.com/youtube/v3/search"
+    + "?part=snippet&type=video&videoEmbeddable=true&safeSearch=none"
+    + "&maxResults=" + n
+    + "&q=" + encodeURIComponent(query)
+    + "&key=" + encodeURIComponent(key);
+  const res = await fetch(url);
+  const data = await res.json().catch(()=>({}));
+  if(!res.ok){
+    const reason = data && data.error && data.error.errors && data.error.errors[0] && data.error.errors[0].reason;
+    const e = new Error(reason || ("HTTP " + res.status));
+    e.reason = reason; e.status = res.status;
+    throw e;
+  }
+  const ids = (data.items||[]).map(it => it.id && it.id.videoId).filter(Boolean);
+  state.cache.set(query, ids);
+  return ids;
+}
+
+/* videos.list — exact durations for precise length filtering (1 unit/call, up to 50 ids, cached) */
+async function getDurations(ids){
+  const need = ids.filter(id => !state.durations.has(id));
+  const key = $("apiKey").value.trim();
+  for(let i=0; i<need.length; i+=50){
+    const batch = need.slice(i, i+50);
+    const url = "https://www.googleapis.com/youtube/v3/videos?part=contentDetails&id="
+      + batch.map(encodeURIComponent).join(",") + "&key=" + encodeURIComponent(key);
+    const res = await fetch(url);
+    const data = await res.json().catch(()=>({}));
+    if(!res.ok){
+      const reason = data && data.error && data.error.errors && data.error.errors[0] && data.error.errors[0].reason;
+      const e = new Error(reason || ("HTTP " + res.status)); e.reason = reason; throw e;
+    }
+    (data.items||[]).forEach(it => state.durations.set(it.id, parseISODur(it.contentDetails && it.contentDetails.duration)));
+  }
+  const map = new Map();
+  ids.forEach(id => { if(state.durations.has(id)) map.set(id, state.durations.get(id)); });
+  return map;
+}
+
+function reportSearchError(err){
+  setStatus("", "error");
+  const r = err.reason || "";
+  if(r==="quotaExceeded" || r==="dailyLimitExceeded")
+    showBanner("<b>Daily quota used up.</b> The free tier resets at midnight US Pacific. Repeated draws of the same line are free — or come back tomorrow.");
+  else if(r==="keyInvalid" || r==="badRequest")
+    showBanner("<b>Key rejected.</b> Check the key is correct and that its API restriction allows YouTube Data API v3.");
+  else if(r==="accessNotConfigured")
+    showBanner("<b>API not enabled.</b> Enable <b>YouTube Data API v3</b> for this key's project in Google Cloud Console.");
+  else if(r==="ipRefererBlocked" || r==="forbidden")
+    showBanner("<b>Key blocked for this page.</b> For a local file, set the key's Application restriction to <b>None</b>.");
+  else
+    showBanner("<b>Search failed.</b> " + esc(err.message||"Network or key problem.") + " (Are you online? Opened the file in a browser, not the chat preview?)");
+}
+
+/* =================================================================
+   Player state + custom transport
+   ================================================================= */
+function onState(e){
+  const Y = YT.PlayerState;
+  if(e.data===Y.PLAYING || e.data===Y.CUED || e.data===Y.PAUSED){
+    if(state.player._wantRate){ try{ state.player.setPlaybackRate(state.player._wantRate); }catch(_){} state.player._wantRate=null; }
+  }
+  if(e.data===Y.PLAYING){
+    state.busy = false;
+    hideCovers();
+    enableTransport(true);
+    $("revealBtn").disabled = false; $("skipBtn").disabled = false; $("newCase").disabled = false; $("blacklistBtn").disabled = false;
+    $("playPause").textContent = "❚❚";
+    startTicker();
+    state.tally._counted || markSeen();
+  }
+  if(e.data===Y.CUED){
+    state.busy = false;
+    hideCovers();
+    enableTransport(true);
+    $("revealBtn").disabled = false; $("skipBtn").disabled = false; $("newCase").disabled = false; $("blacklistBtn").disabled = false;
+    $("playPause").textContent = "▶";
+    state.tally._counted || markSeen();
+    updateTime();
+  }
+  if(e.data===Y.PAUSED){ $("playPause").textContent="▶"; stopTicker(); }
+  if(e.data===Y.ENDED){ $("playPause").textContent="▶"; stopTicker(); showCover("coverEnded"); }
+}
+
+function onPlayerError(e){
+  const code = e && e.data;
+  // 100 (gone), 101 / 150 (embedding disabled) are video-specific -> skip this clip
+  if(code===100 || code===101 || code===150){
+    if(state.playlistMode){ state.busy = false; nextCase(); }
+    else { tryLoadNextCandidate(); }
+    return;
+  }
+  // 2 (bad param), 5 (HTML5 error), 153 (no/blocked referer) affect every video -> stop and explain
+  state.busy = false;
+  hideCovers();
+  enableTransport(false);
+  $("newCase").disabled = false;
+  showBanner("<b>Player blocked (error " + code + ").</b> YouTube needs a real web origin, which a file opened directly (file://) can't give it. "
+    + "Serve this page from a local server instead, e.g. run <b>python -m http.server 8000 --bind 127.0.0.1</b> in this folder and open "
+    + "<b>http://localhost:8000/</b> — then reload here.");
+}
+
+function markSeen(){
+  state.tally.seen++; state.tally._counted = true; updateTally();
+  if(state.playlistMode){ state.plShown++; plBagInfo(); }
+}
+
+/* transport ticker keeps the seek bar + timecode in sync */
+function startTicker(){ stopTicker(); state.timer = setInterval(updateTime, 200); }
+function stopTicker(){ if(state.timer){ clearInterval(state.timer); state.timer=null; } }
+function updateTime(){
+  if(!state.player || !state.player.getDuration) return;
+  const d = state.player.getDuration() || 0;
+  const c = state.player.getCurrentTime() || 0;
+  $("time").textContent = fmt(c) + " / " + fmt(d);
+  if(!state.scrubbing && d>0){ $("seek").value = Math.round(c/d*1000); }
+}
+
+function enableTransport(on){
+  ["playPause","muteBtn","back5","fwd5","seek","coverBtn"].forEach(id => $(id).disabled = !on);
+}
+
+$("playPause").addEventListener("click", () => {
+  const s = state.player.getPlayerState();
+  if(s===YT.PlayerState.PLAYING) state.player.pauseVideo();
+  else state.player.playVideo();
+});
+$("muteBtn").addEventListener("click", () => {
+  setMute(!state.player.isMuted());
+});
+$("coverBtn").addEventListener("click", () => setCover(!state.covered));
+function setCover(on){
+  state.covered = on;
+  $("viewport").classList.toggle("covered", on);
+  const b = $("coverBtn");
+  b.textContent = on ? "▤ Uncover" : "▤ Cover";
+  b.title = on ? "Show the full video" : "Cover most of the video";
+  b.classList.toggle("active", on);
+}
+function setMute(muted){
+  if(!state.player) return;
+  if(muted) state.player.mute(); else state.player.unMute();
+  const b = $("muteBtn");
+  b.textContent = muted ? "🔇" : "🔊";
+  b.title = muted ? "Unmute" : "Mute";
+  b.classList.toggle("muted", muted);
+}
+$("back5").addEventListener("click", () => state.player.seekTo(Math.max(0,(state.player.getCurrentTime()||0)-5), true));
+$("fwd5").addEventListener("click", () => state.player.seekTo((state.player.getCurrentTime()||0)+5, true));
+$("seek").addEventListener("input", () => { state.scrubbing=true; });
+$("seek").addEventListener("change", () => {
+  const d = state.player.getDuration() || 0;
+  state.player.seekTo(d * ($("seek").value/1000), true);
+  state.scrubbing = false;
+});
+document.querySelectorAll(".speeds .tbtn").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll(".speeds .tbtn").forEach(x=>x.classList.remove("active"));
+  b.classList.add("active");
+  try{ state.player.setPlaybackRate(parseFloat(b.dataset.rate)); }catch(_){}
+}));
+$("replayBtn").addEventListener("click", () => { hideCovers(); state.player.seekTo(0,true); state.player.playVideo(); });
+$("restartPl").addEventListener("click", () => {
+  state.plBag = shuffle(state.plAllIds.slice());
+  state.plShown = 0;
+  state.busy = false;
+  nextCase();
+});
+
+/* =================================================================
+   Reveal / grade / navigation
+   ================================================================= */
+$("revealBtn").addEventListener("click", reveal);
+$("skipBtn").addEventListener("click", () => { state.busy=false; nextCase(); });
+$("newCase").addEventListener("click", () => { state.busy=false; nextCase(); });
+$("gotBtn").addEventListener("click", () => grade(true));
+$("missedBtn").addEventListener("click", () => grade(false));
+$("blacklistBtn").addEventListener("click", () => {
+  if(state.currentVideoId){ state.blacklist.add(state.currentVideoId); renderBlacklist(); }
+  state.busy = false;
+  nextCase();                       // jump to a new random sign
+});
+function wireCopy(btnId, taId){
+  $(btnId).addEventListener("click", async () => {
+    const t = $(taId), b = $(btnId);
+    try{ await navigator.clipboard.writeText(t.value); }
+    catch(_){ t.focus(); t.select(); try{ document.execCommand("copy"); }catch(__){} }
+    const old = b.textContent; b.textContent = "Copied ✓";
+    setTimeout(() => { b.textContent = old; }, 1200);
+  });
+}
+wireCopy("copyBl", "blacklistOut");
+wireCopy("copyGot", "gotOut");
+wireCopy("copyMissed", "missedOut");
+
+$("codeBl").addEventListener("click", async () => {
+  const b = $("codeBl");
+  const lines = $("blacklistOut").value.split("\n").map(s => s.trim()).filter(Boolean);
+  const body = lines.map(u => '  "' + u.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '",').join("\n");
+  const block = "const DEFAULT_BLACKLIST = [\n" + (body ? body + "\n" : "") + "];";
+  try{ await navigator.clipboard.writeText(block); }
+  catch(_){
+    const ta = document.createElement("textarea");
+    ta.value = block; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    try{ document.execCommand("copy"); }catch(__){}
+    document.body.removeChild(ta);
+  }
+  const old = b.textContent; b.textContent = "Copied ✓";
+  setTimeout(() => { b.textContent = old; }, 1200);
+});
+
+function reveal(){
+  if(!state.currentVideoId) return;
+  state.revealed = true;
+  $("viewport").classList.add("revealed");           // lift the redaction bar
+  if($("optShield").checked) $("shield").style.display = "none"; // allow native interaction after reveal
+  setCover(false);                                               // show the full clip to verify
+  setStatus("answer", "answer shown");
+  let title = "—";
+  try{ const vd = state.player.getVideoData(); if(vd && vd.title) title = vd.title; }catch(_){}
+  if(state.playlistMode){
+    $("revealEy").textContent = "this clip is";
+    $("revealQuery").textContent = title;           // the title is the answer
+    $("vtitleRow").style.display = "none";
+  } else {
+    $("revealEy").textContent = "the sign was";
+    $("revealQuery").textContent = state.currentQuery;
+    $("revealTitle").textContent = title;
+    $("vtitleRow").style.display = "";
+  }
+  $("revealLink").href = "https://www.youtube.com/watch?v=" + state.currentVideoId;
+  $("reveal").classList.add("show");
+  $("revealBtn").disabled = true;
+}
+
+function grade(got){
+  const id = state.currentVideoId;
+  if(id){
+    if(got){ state.gotIds.add(id); state.missedIds.delete(id); }
+    else   { state.missedIds.add(id); state.gotIds.delete(id); }
+    renderLogs();
+  }
+  if(got) state.tally.got++; else state.tally.missed++;
+  updateTally();
+  state.busy = false;
+  nextCase();
+}
+
+function resetRevealUI(){
+  state.revealed = false;
+  state.tally._counted = false;
+  $("viewport").classList.remove("revealed");
+  $("reveal").classList.remove("show");
+  if($("optShield").checked) $("shield").style.display = "block"; else $("shield").style.display="none";
+  $("revealBtn").disabled = true;
+  $("seek").value = 0;
+  $("time").textContent = "0:00 / 0:00";
+}
+
+function updateTally(){
+  $("cSeen").textContent = state.tally.seen;
+  $("cGot").textContent = state.tally.got;
+  $("cMissed").textContent = state.tally.missed;
+}
+
+/* =================================================================
+   Covers / status
+   ================================================================= */
+function setStatus(cls, text){ const s=$("status"); s.className="readout "+(cls||""); s.textContent=text; }
+function showCover(id){ hideCovers(); $(id).classList.remove("hidden"); }
+function hideCovers(){ ["coverIdle","coverLoading","coverEnded","coverDone"].forEach(c => $(c).classList.add("hidden")); }
+</script>
+</body>
+</html>
